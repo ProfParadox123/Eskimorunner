@@ -79,7 +79,7 @@
     <!-- Top Bar: Connect + Status -->
     <div class="row" style="justify-content: space-between; align-items:center;">
       <div class="row">
-        <button id="connectBtn" class="primary">Connect Wallet <span id="agwBadge" class="hidden" style="margin-left:8px;padding:6px 8px;border-radius:8px;background:linear-gradient(135deg,#6e45e2,#88d3ce);font-weight:700;font-size:12px;">AGW</span></button>
+        <button id="connectBtn" class="primary">Connect Abstract Wallet <span id="agwBadge" class="hidden" style="margin-left:8px;padding:6px 8px;border-radius:8px;background:linear-gradient(135deg,#6e45e2,#88d3ce);font-weight:700;font-size:12px;">AGW</span></button>
         <button id="disconnectBtn" class="ghost hidden">Disconnect</button>
         <span id="status" class="muted" style="margin-left:10px;"></span>
       </div>
@@ -316,32 +316,24 @@
    ***********************/
   async function connect() {
     try {
-      isAGW = detectAGW();
+      isAGW = !!(window.ethereum && (window.ethereum.isAbstract || (window.ethereum.providers && window.ethereum.providers.some(p => p.isAbstract))));
       if (isAGW) qs('agwBadge').classList.remove('hidden'); else qs('agwBadge').classList.add('hidden');
 
-      if (!window.ethereum) {
-        // If AGW deep link available, prompt it
-        if (isAGW) {
-          // Open AGW connection intent - may vary across AGW implementations
-          window.open("abstract://wallet/connect?app=EskimoRunner", "_blank");
-          alert("Attempting to open Abstract Wallet. If nothing happened, please install or use a compatible wallet.");
-          return;
-        }
-        // Otherwise guide user to install a web3 wallet
-        window.open("https://metamask.io/download.html", "_blank");
-        alert("No injected wallet found. Please install MetaMask or Abstract Wallet.");
+      if (!window.ethereum || !isAGW) {
+        // Require AGW: deep link to open/install
+        const deepLink = "abstract://wallet/connect?app=EskimoRunner";
+        try { window.open(deepLink, "_blank"); } catch(_) {}
+        alert("Please use Abstract Global Wallet to play. We just tried to open AGW. If nothing happened, install AGW and return.");
         return;
       }
 
-      setStatus(isAGW ? "Connecting to AGW..." : "Connecting wallet...");
+      setStatus("Connecting to AGW...");
       await ensureAbstract();
 
       provider = new ethers.providers.Web3Provider(window.ethereum);
-      // Use AGW-specific request method if needed
-      if (isAGW && window.ethereum.request && typeof window.ethereum.request === 'function') {
+      // Use AGW-specific request method
+      if (window.ethereum.request && typeof window.ethereum.request === 'function') {
         try { await provider.send("abstract_requestAccounts", []); } catch(e) { await provider.send("eth_requestAccounts", []); }
-      } else {
-        await provider.send("eth_requestAccounts", []);
       }
 
       signer = provider.getSigner();
@@ -383,7 +375,7 @@
       qs('ethBal').innerText = ethers.utils.formatEther(ethBalWei);
       qs('eskBal').innerText = `${ethers.utils.formatUnits(eskBal, eskDecimals)} ${sym}`;
 
-      setStatus(`Connected as ${short(userAddr)} ${isAGW ? 'via AGW' : ''}`);
+      setStatus(`Connected as ${short(userAddr)} via AGW`);
 
       // Update deposit button state (enabled if user has at least 100 ESKIMO)
       const canAfford = ethers.BigNumber.from(eskBal).gte(ethers.utils.parseUnits(MIN_DEPOSIT, eskDecimals));
