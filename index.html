@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Eskimo Runner — Pay-Per-Play Tournament</title>
+
+  <!-- Ethers.js & Phaser (pinned versions for stability) -->
+  <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.0/dist/phaser.min.js"></script>
+
+  <style>
+    /* Color tokens */
+    :root {
+      --bg: #0a1b2a;
+      --card: #0b2235;
+      --muted: #9cc9ff;
+      --border: #1f3b57;
+      --accent: #34d399;
+      --glass: rgba(255,255,255,0.04);
+    }
+
+    /* Basic layout */
+    html, body { margin:0; padding:0; background:var(--bg); min-height:100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color:#cfe7ff; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 18px; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .card { background: linear-gradient(180deg, rgba(255,255,255,0.02), transparent); border:1px solid var(--border); border-radius:12px; padding:12px; }
+    button { padding:10px 14px; border-radius:12px; border:none; cursor:pointer; box-shadow:0 8px 20px rgba(0,0,0,.36); font-weight:600; }
+    .primary { background:var(--accent); color:#031019; }
+    .ghost { background:#102335; color:#d1e7ff; border:1px solid var(--border); }
+    .muted { color:var(--muted); font-size:13px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", monospace; }
+    .hidden { display:none; }
+    .lock { background: rgba(3,16,25,.86); border:1px dashed #285277; padding:18px; border-radius:10px; text-align:center; }
+    #joystick { position:absolute; bottom:24px; left:24px; width:120px; height:120px; background:rgba(255,255,255,.04); border-radius:50%; display:none; backdrop-filter: blur(2px); border:1px solid rgba(255,255,255,.06); }
+    #joystickKnob { position:absolute; width:48px; height:48px; background:rgba(255,255,255,.12); border-radius:50%; top:36px; left:36px; transition: transform 40ms linear; }
+    #game {
+  width: 100%;
+  max-width: 900px;
+  margin-top: 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: linear-gradient(180deg,#031827,#042b3f);
+
+  /* ✅ New border & glow */
+  border: 4px solid #00ffcc;
+  box-shadow: 0 0 20px #00ffcc66;
+  transition: border-color 0.3s, box-shadow 0.3s;
+}
+
+/* ✅ Flash green when player wins */
+#game.win {
+  border-color: #00ff00;
+  box-shadow: 0 0 20px #00ff0066;
+}
+
+/* ✅ Flash red when player dies */
+#game.lose {
+  border-color: #ff0000;
+  box-shadow: 0 0 20px #ff000066;
+}
+
+    a { color:#80d4ff; }
+    .pill { padding:6px 10px; border-radius:9999px; background:#08202b; border:1px solid var(--border); font-size:12px; }
+    .footer { margin-top:12px; font-size:13px; color:#9fc5ff; opacity:0.85; }
+    .big { font-size:16px; font-weight:700; }
+    .small { font-size:12px; color:#a6d6ff; }
+    pre { white-space:pre-wrap; word-break:break-word; font-size:12px; }
+    .center { text-align:center; }
+
+    /* responsive */
+    @media (max-width:820px) {
+      .row { flex-direction:column; align-items:stretch; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Top Bar: Connect + Status -->
+    <div class="row" style="justify-content: space-between; align-items:center;">
+      <div class="row">
+        <button id="connectBtn" class="primary">Connect Wallet <span id="agwBadge" class="hidden" style="margin-left:8px;padding:6px 8px;border-radius:8px;background:linear-gradient(135deg,#6e45e2,#88d3ce);font-weight:700;font-size:12px;">AGW</span></button>
+        <button id="disconnectBtn" class="ghost hidden">Disconnect</button>
+        <span id="status" class="muted" style="margin-left:10px;"></span>
+      </div>
+
+      <div class="row">
+        <span class="pill">Season ends in: <strong id="countdown">—</strong></span>
+      </div>
+    </div>
+
+    <!-- Wallet Info -->
+    <div id="walletCard" class="card hidden" style="margin-top:12px;">
+      <div class="row" style="justify-content:space-between; width:100%">
+        <div id="addrWrap" style="display:flex;align-items:center;gap:10px;">
+          <div><strong>Address:</strong></div>
+          <div id="addr" class="mono"></div>
+          <button id="copyBtn" class="ghost" style="padding:6px 8px;font-size:12px;">Copy</button>
+        </div>
+        <div><strong>ETH:</strong> <span id="ethBal">-</span></div>
+        <div><strong>ESKIMO:</strong> <span id="eskBal">-</span></div>
+      </div>
+      <div class="muted" style="margin-top:8px;">Network: Abstract Mainnet (2741) • <a href="https://abscan.org" target="_blank" rel="noopener">Explorer</a></div>
+    </div>
+
+    <!-- Pay-Per-Play Entry Gate -->
+    <div id="gateCard" class="card hidden" style="margin-top:12px;">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <div class="big">Start New Session</div>
+          <div class="muted">Deposit <strong>100 $ESKIMO</strong> to unlock gameplay for <em>this</em> browser session.</div>
+          <div class="muted"><strong>Note:</strong> Refreshing the page or disconnecting will end the session and you will need to deposit again.</div>
+          <div class="muted">Token: <span class="mono">0xcD535A0bC5Dad75430eAF725Fdd5d21a382A3B38</span></div>
+          <div class="muted">Tournament Contract: <span class="mono">0xdeb483db1f2ed49759202388cd9d9f40fc6a5739</span></div>
+        </div>
+        <div>
+          <button id="depositBtn" class="primary">Approve + Deposit 100 $ESKIMO</button>
+        </div>
+      </div>
+      <div id="gateMsg" class="muted" style="margin-top:8px;"></div>
+    </div>
+
+    <!-- Claim Prize UI -->
+    <div id="claimUI" class="card hidden" style="margin-top:12px;">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <div class="big">Claim Prize</div>
+          <div class="muted">Only the #1 scorer after the season ends can claim.</div>
+          <div id="claimInfo" class="muted"></div>
+        </div>
+        <div>
+          <button id="claimBtn" class="ghost" disabled>Claim Prize</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game + UI -->
+    <div id="wrap" style="margin-top:12px;">
+      <div class="row" id="ui" style="justify-content: space-between; align-items:center;">
+        <span class="muted" id="modeLabel">Tournament Mode — <strong>Pay per session</strong>. Deposit to play.</span>
+        <div class="row">
+          <button id="share" class="ghost">Share Score on X</button>
+          <button id="resetLB" class="ghost">Reset Leaderboard</button>
+        </div>
+      </div>
+
+      <!-- Lock overlay shown until deposit -->
+      <div id="lockBox" class="lock" style="margin-top:8px;">
+        <div style="font-size:18px; font-weight:700; margin-bottom:6px;">Game Locked</div>
+        <div>Deposit <strong>100 $ESKIMO</strong> to start your session.</div>
+      </div>
+
+      <div id="game"></div>
+      <div id="joystick"><div id="joystickKnob"></div></div>
+
+      <!-- Leaderboard -->
+      <div class="card" style="margin-top:12px;">
+        <div class="row" style="justify-content: space-between;">
+          <div style="width:100%;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div><strong>Tournament Top 5</strong></div>
+              <div class="small muted">Local only (demo) — top scores saved in your browser</div>
+            </div>
+            <div id="lbTournament" class="muted" style="margin-top:8px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="footer center" style="margin-top:8px;">
+        Tip: Use arrow keys to move or touch joystick on mobile. After finishing a run, enter a name for the leaderboard.
+      </div>
+    </div>
+  </div>
+
+  <script>
+  /**************************************************************
+   * Eskimo Runner — Full Single-file Implementation
+   *
+   * Features:
+   * - Abstract Wallet (AGW) detection & regular provider support
+   * - Switch to Abstract Mainnet (chainId 0xAB5) when possible
+   * - ERC20 Approve + Deposit flow for Pay-Per-Play (100 ESKIMO)
+   * - Phaser 3 game with fish collectibles and obstacles/enemies
+   * - Touch joystick for mobile
+   * - Local leaderboard stored in localStorage
+   * - Claim flow eligibility based on season end & leaderboard top
+   *
+   * This file intentionally contains a complete game + wallet flow
+   * to be dropped into a static site. It is large and verbose
+   * (comments + defensive checks) to aid readability and debugging.
+   **************************************************************/
+
+  /***********************
+   *  CONFIG / CONSTANTS *
+   ***********************/
+  const ABSTRACT_PARAMS = {
+    chainId: "0xAB5", // 2741
+    chainName: "Abstract Mainnet",
+    rpcUrls: ["https://api.mainnet.abs.xyz"],
+    nativeCurrency: { name: "Ethereum", symbol: "ETH", decimals: 18 },
+    blockExplorerUrls: ["https://abscan.org"]
+  };
+
+  // Season config
+  const SEASON_END_ISO = '2025-09-01T00:00:00Z'; // absolute date/time for season end (UTC)
+  const SEASON_END = new Date(SEASON_END_ISO).getTime();
+
+  // ERC20 / Contracts
+  const ESKIMO_CA = "0xcD535A0bC5Dad75430eAF725Fdd5d21a382A3B38";
+  const CONTRACT_ADDRESS = "0xdEB483db1f2eD49759202388CD9D9F40FC6a5739";
+
+  const ERC20_ABI = [
+    "function balanceOf(address) view returns (uint256)",
+    "function decimals() view returns (uint8)",
+    "function symbol() view returns (string)",
+    "function approve(address spender, uint256 amount) returns (bool)",
+    "function allowance(address owner, address spender) view returns (uint256)"
+  ];
+
+  const CONTRACT_ABI = [
+    "function deposit(uint256 amount) returns (bool)",
+    "function withdraw() returns (bool)",
+    "function contractBalance() view returns (uint256)",
+    "function rewardToken() view returns (address)"
+  ];
+
+  const MIN_DEPOSIT = "100"; // 100 ESKIMO
+
+  // Game constants
+  const WIDTH = 900, HEIGHT = 600;
+
+  // State holders
+  let provider = null, signer = null, userAddr = null, esk = null, tournament = null, eskDecimals = 18;
+  let isAGW = false;
+  let sessionPaid = false; // ephemeral session flag: always reset on refresh/disconnect
+  let gameUnlocked = false;
+  let touchControls = { active:false, startX:0, startY:0, moveX:0, moveY:0 };
+
+  /***********************
+   *  DOM HELPERS
+   ***********************/
+  const qs = id => document.getElementById(id);
+  const setStatus = (msg) => qs('status').innerText = msg || '';
+  const short = a => a ? a.slice(0,6) + '...' + a.slice(-4) : '';
+  const fmt = (n)=> new Intl.NumberFormat().format(n);
+
+  /***********************
+   *  COUNTDOWN / CLAIM UI
+   ***********************/
+  function updateCountdown(){
+    const now = Date.now();
+    const d = Math.max(0, SEASON_END - now);
+    const s = Math.floor(d/1000);
+    const days = Math.floor(s/86400);
+    const hrs = Math.floor((s%86400)/3600);
+    const mins = Math.floor((s%3600)/60);
+    const secs = s%60;
+    qs('countdown').innerText = `${days}d ${hrs}h ${mins}m ${secs}s`;
+    updateClaimEligibility();
+  }
+  setInterval(updateCountdown, 1000);
+  window.addEventListener('load', updateCountdown);
+
+  function updateClaimEligibility(){
+    const seasonOver = Date.now() >= SEASON_END;
+    const lb = getLeaderboard();
+    const top = lb[0];
+    const isTop = top && userAddr && top.addr && top.addr.toLowerCase() === userAddr.toLowerCase();
+    const eligible = seasonOver && isTop && sessionPaid; // require sessionPaid true (you deposited this browser) and top
+    qs('claimBtn').disabled = !eligible;
+    const info = [];
+    info.push(`Season ends: ${new Date(SEASON_END).toLocaleString()}`);
+    info.push(`Top wallet: ${top ? short(top.addr) : '—'}`);
+    info.push(`You: ${userAddr ? short(userAddr) : '—'}`);
+    info.push(`Eligible: ${eligible ? 'Yes ✅' : 'No'}`);
+    qs('claimInfo').innerText = info.join(' • ');
+    // reveal claim UI if the user has unlocked at least once this session (after pay)
+    if (sessionPaid) qs('claimUI').classList.remove('hidden');
+  }
+
+  /***********************
+   *  AGW / WALLET HELPERS
+   ***********************/
+  function detectAGW() {
+    try {
+      if (window.ethereum && window.ethereum.isAbstract) return true;
+      if (window.ethereum && window.ethereum.providers) return window.ethereum.providers.some(p => p.isAbstract);
+      return navigator.userAgent.includes('AbstractWallet') || navigator.userAgent.includes('abstract');
+    } catch (e) { return false; }
+  }
+
+  async function ensureAbstract() {
+    try {
+      if (!window.ethereum) throw new Error("No injected wallet available");
+      if (isAGW) {
+        // AGW may provide a custom method
+        if (window.ethereum.request && window.ethereum.isAbstract) {
+          try { await window.ethereum.request({ method: "wallet_switchToAbstractChain" }); return; } catch(e) { /* fallback */ }
+        }
+      }
+      // attempt to switch normally
+      await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: ABSTRACT_PARAMS.chainId }] });
+    } catch (e) {
+      // if chain not found, try to add it
+      if (e && (e.code === 4902 || (e.message && e.message.toLowerCase().includes('unrecognized')))) {
+        try { await window.ethereum.request({ method: "wallet_addEthereumChain", params: [ABSTRACT_PARAMS] }); }
+        catch(addErr){ console.warn('Add chain failed', addErr); throw addErr; }
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  /***********************
+   *  CONNECT / DISCONNECT
+   ***********************/
+  async function connect() {
+    try {
+      isAGW = detectAGW();
+      if (isAGW) qs('agwBadge').classList.remove('hidden'); else qs('agwBadge').classList.add('hidden');
+
+      if (!window.ethereum) {
+        // If AGW deep link available, prompt it
+        if (isAGW) {
+          // Open AGW connection intent - may vary across AGW implementations
+          window.open("abstract://wallet/connect?app=EskimoRunner", "_blank");
+          alert("Attempting to open Abstract Wallet. If nothing happened, please install or use a compatible wallet.");
+          return;
+        }
+        // Otherwise guide user to install a web3 wallet
+        window.open("https://metamask.io/download.html", "_blank");
+        alert("No injected wallet found. Please install MetaMask or Abstract Wallet.");
+        return;
+      }
+
+      setStatus(isAGW ? "Connecting to AGW..." : "Connecting wallet...");
+      await ensureAbstract();
+
+      provider = new ethers.providers.Web3Provider(window.ethereum);
+      // Use AGW-specific request method if needed
+      if (isAGW && window.ethereum.request && typeof window.ethereum.request === 'function') {
+        try { await provider.send("abstract_requestAccounts", []); } catch(e) { await provider.send("eth_requestAccounts", []); }
+      } else {
+        await provider.send("eth_requestAccounts", []);
+      }
+
+      signer = provider.getSigner();
+      userAddr = await signer.getAddress();
+
+      esk = new ethers.Contract(ESKIMO_CA, ERC20_ABI, signer);
+      tournament = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+
+      // Subscribe to Deposited events to detect a deposit made in this session
+      try {
+        // remove any existing listeners first
+        if (tournament && tournament.removeAllListeners) tournament.removeAllListeners("Deposited");
+        // attempt to listen for Deposited event (if contract emits it)
+        tournament.on && tournament.on("Deposited", (from, amount, event) => {
+          if (!sessionPaid && from && userAddr && from.toLowerCase() === userAddr.toLowerCase()) {
+            const depositAmount = ethers.utils.formatUnits(amount, eskDecimals || 18);
+            qs('gateMsg').innerHTML = `🎉 Deposit of ${depositAmount} ESKIMO confirmed at ${new Date().toLocaleTimeString()}`;
+            sessionPaid = true; unlockGame();
+          }
+        });
+      } catch(err) { console.warn('Event subscribe failed', err); }
+
+      // fetch balances + metadata
+      const [ethBalWei, eskBal, dec, sym, allowance] = await Promise.all([
+        provider.getBalance(userAddr),
+        esk.balanceOf(userAddr),
+        esk.decimals().catch(()=>18),
+        esk.symbol().catch(()=>"ESKIMO"),
+        esk.allowance(userAddr, CONTRACT_ADDRESS).catch(()=>ethers.constants.Zero)
+      ]);
+      eskDecimals = dec || 18;
+
+      qs('walletCard').classList.remove('hidden');
+      qs('gateCard').classList.remove('hidden');
+      qs('disconnectBtn').classList.remove('hidden');
+      qs('connectBtn').classList.add('hidden');
+
+      qs('addr').innerText = short(userAddr); qs('addr').title = userAddr;
+      qs('ethBal').innerText = ethers.utils.formatEther(ethBalWei);
+      qs('eskBal').innerText = `${ethers.utils.formatUnits(eskBal, eskDecimals)} ${sym}`;
+
+      setStatus(`Connected as ${short(userAddr)} ${isAGW ? 'via AGW' : ''}`);
+
+      // Update deposit button state (enabled if user has at least 100 ESKIMO)
+      const canAfford = ethers.BigNumber.from(eskBal).gte(ethers.utils.parseUnits(MIN_DEPOSIT, eskDecimals));
+      qs('depositBtn').disabled = !canAfford;
+      qs('gateMsg').innerText = canAfford ? `Click to start your session.` : `Need at least ${MIN_DEPOSIT} ESKIMO to deposit.`;
+      updateDepositButtonLabel(allowance);
+
+      // Setup listeners for account/network changes (reload to keep things simple)
+      if (window.ethereum && window.ethereum.on) {
+        window.ethereum.on('accountsChanged', (accounts)=> {
+          // If accounts change, reload to re-init state simply
+          setStatus("Account changed — reloading...");
+          setTimeout(()=> window.location.reload(), 700);
+        });
+        window.ethereum.on('chainChanged', (chainId)=> {
+          setStatus("Network changed — reloading...");
+          setTimeout(()=> window.location.reload(), 700);
+        });
+      }
+
+      // Copy address
+      qs('copyBtn').onclick = async () => {
+        try { await navigator.clipboard.writeText(userAddr); setStatus('Address copied'); setTimeout(()=>setStatus(''),1200);} catch (e) { setStatus('Copy failed'); }
+      };
+
+    } catch (err) {
+      console.error('Connect failed', err);
+      alert("Failed to connect: " + (err && err.message ? err.message : String(err)));
+      setStatus("");
+    }
+  }
+
+  function updateDepositButtonLabel(currentAllowance){
+    try {
+      const gateBtn = qs('depositBtn');
+      const amount = ethers.utils.parseUnits(MIN_DEPOSIT, eskDecimals);
+      if (currentAllowance && currentAllowance.gte && currentAllowance.gte(amount)) gateBtn.innerText = `Deposit ${MIN_DEPOSIT} $ESKIMO`;
+      else gateBtn.innerText = `Approve + Deposit ${MIN_DEPOSIT} $ESKIMO`;
+    } catch(e){ console.warn('updateDepositButtonLabel error', e); }
+  }
+
+  function disconnect() {
+    if (tournament && tournament.removeAllListeners) tournament.removeAllListeners();
+    provider = null; signer = null; userAddr = null; esk = null; tournament = null;
+    sessionPaid = false; lockGame();
+    qs('walletCard').classList.add('hidden');
+    qs('gateCard').classList.add('hidden');
+    qs('claimUI').classList.add('hidden');
+    qs('disconnectBtn').classList.add('hidden');
+    qs('connectBtn').classList.remove('hidden');
+    setStatus("Disconnected");
+  }
+
+  /***********************
+   *  DEPOSIT & CLAIM FLOWS
+   ***********************/
+  async function approveAndDeposit() {
+  if (!signer || !esk || !tournament) { alert("Not connected"); return; }
+  const gateBtn = qs('depositBtn'); const gateMsg = qs('gateMsg');
+  try {
+    gateBtn.disabled = true;
+    const amount = ethers.utils.parseUnits(MIN_DEPOSIT, eskDecimals);
+    gateMsg.innerText = `Checking allowance...`;
+    
+    let currentAllowance = await esk.allowance(userAddr, CONTRACT_ADDRESS);
+    
+    // FIX: Check if current allowance is sufficient instead of exact match
+    if (currentAllowance.lt(amount)) {
+      gateMsg.innerText = `Approving ${MIN_DEPOSIT} ESKIMO...`;
+      const txA = await esk.approve(CONTRACT_ADDRESS, amount);
+      gateMsg.innerHTML = `Approval tx: <a target="_blank" rel="noopener" href="https://abscan.org/tx/${txA.hash}">${txA.hash.slice(0,10)}...</a>`;
+      await txA.wait();
+    } else {
+      gateMsg.innerText = "Sufficient allowance already approved";
+      // Small delay to show the message
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+    
+    // update label now that allowance changed
+    updateDepositButtonLabel(await esk.allowance(userAddr, CONTRACT_ADDRESS));
+
+    gateMsg.innerText = `Depositing ${MIN_DEPOSIT} ESKIMO...`;
+    const txD = await tournament.deposit(amount);
+    gateMsg.innerHTML = `Deposit tx: <a target="_blank" rel="noopener" href="https://abscan.org/tx/${txD.hash}">${txD.hash.slice(0,10)}...</a>`;
+    const receipt = await txD.wait();
+    if (receipt && receipt.status === 1) { gateMsg.innerText = "✅ Deposit confirmed — Session unlocked!"; sessionPaid = true; unlockGame(); }
+    else gateMsg.innerText = "❌ Deposit failed";
+  } catch (err) {
+    console.error(err); gateMsg.innerText = "❌ Deposit failed: " + (err.message || err);
+  } finally {
+    gateBtn.disabled = false;
+  }
+}
+
+  async function claimPrize() {
+    if (!signer || !tournament) { alert("Not connected"); return; }
+    if (qs('claimBtn').disabled) return;
+    try {
+      setStatus('Claiming prize...');
+      const tx = await tournament.withdraw(); // MVP: withdraw acts as claim
+      setStatus(`Claim tx: ${tx.hash.slice(0,10)}...`);
+      const receipt = await tx.wait();
+      setStatus(receipt && receipt.status === 1 ? '✅ Claim successful!' : '❌ Claim failed');
+    } catch (e) {
+      console.error('Claim failed', e);
+      setStatus('❌ Claim failed: ' + (e.message || e));
+    }
+  }
+
+  /***********************
+   *  LEADERBOARD (LOCAL)
+   ***********************/
+  const LB_KEY = 'eskimo_lb_tournament_ppp_v1';
+  const getLeaderboard = ()=>{ try { return JSON.parse(localStorage.getItem(LB_KEY)) || []; } catch { return []; } };
+  const saveLeaderboard = (lb)=>{ localStorage.setItem(LB_KEY, JSON.stringify(lb.slice(0,50))); };
+  function pushScore(name, score){
+    const entry = { name, score, ts: Date.now(), addr: (userAddr||'').toLowerCase() };
+    const lb = getLeaderboard(); lb.push(entry); lb.sort((a,b)=> b.score - a.score); saveLeaderboard(lb); updateLeaderboardsUI();
+  }
+  function updateLeaderboardsUI() {
+  const lb = getLeaderboard().slice(0, 5);
+
+  if (!lb.length) {
+    qs('lbTournament').innerHTML = '—';
+  } else {
+    const rows = lb.map((e, i) => {
+      const isTop = i === 0;
+      return `
+        <tr style="${isTop ? 'background: linear-gradient(90deg, #ffd70033, #fffbe633); font-weight: bold;' : ''}">
+          <td style="padding: 4px 8px; text-align: center;">#${i + 1}</td>
+          <td style="padding: 4px 8px;">${e.addr ? short(e.addr) : e.name}</td>
+          <td style="padding: 4px 8px; text-align: right;">${fmt(e.score)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    qs('lbTournament').innerHTML = `
+      <table style="width:100%; border-collapse: collapse; font-family: monospace;">
+        <thead>
+          <tr style="border-bottom: 1px solid #ccc;">
+            <th style="text-align: center; padding: 4px 8px;">Rank</th>
+            <th style="text-align: left; padding: 4px 8px;">Player</th>
+            <th style="text-align: right; padding: 4px 8px;">Score</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows}
+        </tbody>
+      </table>
+    `;
+  }
+
+  updateClaimEligibility();
+}
+
+
+
+  /***********************
+   *  GAME (Phaser) - NEW WORKING VERSION
+   ***********************/
+  let gameInstance = null;
+
+  class PenguinGame extends Phaser.Scene {
+    constructor() {
+      super('PenguinGame');
+    }
+
+    create() {
+      // Game state
+      this.score = 0;
+      this.lives = 5;
+      this.gameOver = false;
+
+      // Player (🐧) — moved manually, not a physics body
+      this.player = this.add.text(100, HEIGHT / 2, '🐧', {
+        fontSize: '48px'
+      }).setOrigin(0.5);
+
+      // UI
+      this.scoreText = this.add.text(16, 16, 'Score: 0', {
+        fontSize: '24px',
+        fill: '#d1e7ff',
+        fontStyle: 'bold'
+      });
+      this.livesText = this.add.text(16, 48, 'Lives: 5', {
+        fontSize: '24px',
+        fill: '#c3e4ff',
+        fontStyle: 'bold'
+      });
+
+      // Groups we’ll manage manually (arrays of Text objects)
+      this.enemies = []; // 🧻 and 📉
+      this.fish = []; // 🐟
+
+      // Controls
+      this.cursors = this.input.keyboard.createCursorKeys();
+
+      // Timers for spawning (store refs so we can stop on game over)
+      this.enemyDelay = 1400; // ms
+      this.fishDelay = 1900; // ms
+      this.enemySpeed = 220; // px/sec to the left
+      this.fishSpeed = 160; // px/sec to the left
+
+      this.enemyTimer = this.time.addEvent({
+        delay: this.enemyDelay,
+        callback: this.spawnEnemy,
+        callbackScope: this,
+        loop: true
+      });
+      this.fishTimer = this.time.addEvent({
+        delay: this.fishDelay,
+        callback: this.spawnFish,
+        callbackScope: this,
+        loop: true
+      });
+
+      // Difficulty ramp every 9s
+      this.diffTimer = this.time.addEvent({
+        delay: 9000,
+        loop: true,
+        callback: () => {
+          // speed up
+          this.enemySpeed += 35;
+          this.fishSpeed += 25;
+          // spawn faster (with floors so it doesn't get silly)
+          this.enemyDelay = Math.max(450, this.enemyDelay - 120);
+          this.fishDelay = Math.max(700, this.fishDelay - 120);
+          this.enemyTimer.reset({
+            delay: this.enemyDelay,
+            callback: this.spawnEnemy,
+            callbackScope: this,
+            loop: true
+          });
+          this.fishTimer.reset({
+            delay: this.fishDelay,
+            callback: this.spawnFish,
+            callbackScope: this,
+            loop: true
+          });
+        }
+      });
+
+      // Spawn something immediately so you see action at start
+      this.spawnEnemy();
+      this.spawnFish();
+    }
+
+    update(time, delta) {
+      if (this.gameOver) return;
+
+      const dt = delta / 1000; // seconds
+      const move = 280; // player speed px/sec
+
+      // Player movement (manual)
+      if (this.cursors.left.isDown) this.player.x -= move * dt;
+      if (this.cursors.right.isDown) this.player.x += move * dt;
+      if (this.cursors.up.isDown) this.player.y -= move * dt;
+      if (this.cursors.down.isDown) this.player.y += move * dt;
+
+      // Clamp player inside screen
+      this.player.x = Phaser.Math.Clamp(this.player.x, 24, WIDTH - 24);
+      this.player.y = Phaser.Math.Clamp(this.player.y, 24, HEIGHT - 24);
+
+      // Move enemies left and check collision with player
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const e = this.enemies[i];
+        e.x -= this.enemySpeed * dt;
+        if (e.x < -60) {
+          e.destroy();
+          this.enemies.splice(i, 1);
+          continue;
+        }
+        if (this.rectOverlap(this.player, e)) {
+          e.destroy();
+          this.enemies.splice(i, 1);
+          this.lives--;
+          this.livesText.setText('Lives: ' + this.lives);
+	  playBeep(0.5);
+          if (this.lives <= 0) {
+            this.endGame();
+            return;
+          }
+        }
+      }
+
+      // Move fish left and check collision with player
+      for (let i = this.fish.length - 1; i >= 0; i--) {
+        const f = this.fish[i];
+        f.x -= this.fishSpeed * dt;
+        if (f.x < -60) {
+          f.destroy();
+          this.fish.splice(i, 1);
+          continue;
+        }
+        if (this.rectOverlap(this.player, f)) {
+          f.destroy();
+          this.fish.splice(i, 1);
+          this.score += 10;
+          this.scoreText.setText('Score: ' + this.score);
+        }
+      }
+    }
+
+    // ---------- Spawners ----------
+    spawnEnemy() {
+      if (this.gameOver) return;
+      const y = Phaser.Math.Between(40, HEIGHT - 40);
+      const emoji = Math.random() < 0.5 ? '🧻' : '📉'; // toilet paper or down chart (jeeth)
+      const e = this.add.text(WIDTH + 40, y, emoji, {
+        fontSize: '46px'
+      }).setOrigin(0.5);
+      this.enemies.push(e);
+    }
+
+    spawnFish() {
+      if (this.gameOver) return;
+      const y = Phaser.Math.Between(40, HEIGHT - 40);
+      const f = this.add.text(WIDTH + 40, y, '🐟', {
+        fontSize: '46px'
+      }).setOrigin(0.5);
+      this.fish.push(f);
+    }
+
+    // ---------- Helpers ----------
+    rectOverlap(a, b) {
+      // Simple AABB using text bounds
+      const ra = a.getBounds();
+      const rb = b.getBounds();
+      return Phaser.Geom.Intersects.RectangleToRectangle(ra, rb);
+    }
+
+    endGame() {
+      this.gameOver = true;
+      // Stop timers
+      this.enemyTimer.remove(false);
+      this.fishTimer.remove(false);
+      this.diffTimer.remove(false);
+
+      // Clear remaining objects
+      this.enemies.forEach(e => e.destroy());
+      this.fish.forEach(f => f.destroy());
+      this.enemies.length = 0;
+      this.fish.length = 0;
+
+      // Use the existing leaderboard prompt from the main app
+      const def = userAddr ? short(userAddr) : 'anon';
+      let name = prompt('Nice run! Enter a name for the leaderboard:', def);
+      if (name === null) name = def;
+      name = (name || def).slice(0, 24);
+      pushScore(name, this.score);
+
+      // Show Game Over + hint to restart (R key from original game)
+      this.add.text(WIDTH / 2, HEIGHT / 2, 'GAME OVER', {
+        fontSize: '56px',
+        fill: '#ff5555',
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+
+      this.add.text(WIDTH / 2, HEIGHT / 2 + 50, 'Press R to Restart', {
+        fontSize: '20px',
+        fill: '#c3e4ff'
+      }).setOrigin(0.5);
+    }
+  }
+
+  // hiString helper for the HUD (simplified for this game)
+  function hiString() {
+    return 'Collect 🐟 → Avoid 🧻/📉 → Survive!';
+  }
+
+  // share score helper
+  function shareScore(score) {
+    const text = encodeURIComponent(`I just scored ${score} in Eskimo Runner! ❄️🐧 Pay-per-play on Abstract — try to beat me.`);
+    const url = encodeURIComponent(location.href);
+    const hashtags = 'ESKIMO,AbstractChain,Web3Gaming,Memecoins';
+    const intent = `https://twitter.com/intent/tweet?text=${text}&url=${url}&hashtags=${hashtags}`;
+    window.open(intent, '_blank');
+  }
+
+  // lock/unlock helpers
+  function unlockGame() {
+    gameUnlocked = true;
+    qs('lockBox').classList.add('hidden');
+    qs('claimUI').classList.remove('hidden');
+    updateClaimEligibility();
+    bootGame();
+  }
+
+  function lockGame() {
+    gameUnlocked = false;
+    qs('lockBox').classList.remove('hidden');
+    if (gameInstance && !gameInstance.isDestroyed) {
+      gameInstance.destroy(true);
+      gameInstance = null;
+    }
+  }
+
+// Your playBeep function definition should accept a volume parameter:
+function playBeep(volume = 0.5) {
+    // Create audio context if it doesn't exist
+    if (!this.audioContext) {
+        this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    
+    const oscillator = this.audioContext.createOscillator();
+    const gainNode = this.audioContext.createGain();
+    
+    oscillator.type = 'sine';
+    oscillator.frequency.value = 880; // A5 note
+    
+    // Set the volume (0.0 to 1.0)
+    gainNode.gain.value = volume;
+    
+    oscillator.connect(gainNode);
+    gainNode.connect(this.audioContext.destination);
+    
+    oscillator.start();
+    oscillator.stop(this.audioContext.currentTime + 0.1);
+}
+
+
+
+  /***********************
+   *  INIT + BUTTON HOOKS
+   ***********************/
+  qs('connectBtn').addEventListener('click', connect);
+  qs('disconnectBtn').addEventListener('click', disconnect);
+  qs('depositBtn').addEventListener('click', approveAndDeposit);
+  qs('claimBtn').addEventListener('click', claimPrize);
+  qs('share').addEventListener('click', () => {
+    // open small share of top score (if any)
+    const top = getLeaderboard()[0];
+    const score = top ? top.score : 0;
+    shareScore(score);
+  });
+
+  // Always initialize leaderboard UI
+  updateLeaderboardsUI();
+
+  // Create bootGame separately for clarity
+  function bootGame() {
+    try {
+      if (gameInstance && !gameInstance.isDestroyed) {
+        gameInstance.destroy(true);
+        gameInstance = null;
+      }
+      const config = {
+        type: Phaser.AUTO,
+        width: Math.min(WIDTH, Math.max(300, Math.floor(document.body.clientWidth * 0.95))),
+        height: HEIGHT,
+        parent: 'game',
+        backgroundColor: '#041826',
+        scene: [PenguinGame]
+      };
+      gameInstance = new Phaser.Game(config);
+      // give small helpful status
+      setStatus('Game booted — Good luck!');
+    } catch (e) {
+      console.error('bootGame error', e);
+      setStatus('Could not start game: ' + (e.message || e));
+    }
+  }
+
+  // End session on unload to force deposit again next load
+  window.addEventListener('beforeunload', () => {
+    sessionPaid = false;
+  });
+
+  // Ensure UI is locked initially
+  window.addEventListener('load', () => {
+    sessionPaid = false;
+    lockGame();
+  });
+
+  // Resize game when window width changes
+  window.addEventListener('resize', () => {
+    if (gameInstance && gameInstance.canvas) {
+      const width = Math.min(WIDTH, Math.max(300, Math.floor(document.body.clientWidth * 0.95)));
+      try {
+        gameInstance.scale.resize(width, HEIGHT);
+      } catch (e) { /* ignore */ }
+    }
+  });
+
+  </script>
+</body>
+</html>
